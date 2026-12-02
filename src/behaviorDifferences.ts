@@ -761,6 +761,95 @@ export const cases: Probe[] = [
   },
 
   /**
+   *  S(input) → C(value) → E(first), then E(second)
+   *
+   * Dispose the only effect, then subscribe its replacement without
+   * changing the input. Both readers must see the same value. The call
+   * count tells us whether the replacement reused the cached value.
+   */
+  {
+    id: 249,
+    title: "computed cache when its only effect is replaced",
+    variants: ["reused", "recomputed"],
+    run(fw: ReactiveFramework) {
+      const input = fw.signal(1);
+      let calls = 0;
+      const value = fw.computed(() => {
+        calls++;
+        return input.read();
+      });
+
+      const first: number[] = [];
+      const dispose = fw.effect(() => {
+        first.push(value.read());
+      });
+      expect(first).toEqual([1]);
+      dispose();
+      const before = calls;
+
+      const second: number[] = [];
+      fw.effect(() => {
+        second.push(value.read());
+      });
+      expect(second).toEqual([1]);
+      const reused = calls === before;
+
+      input.write(2);
+      expect(first).toEqual([1]);
+      expect(second).toEqual([1, 2]);
+      return reused ? "reused" : "recomputed";
+    },
+  },
+
+  /**
+   *  S(a) → C(left)  ─┐
+   *  S(b) → C(right) ─┴→ C(pair) → E(reader)
+   *  S(reverse) ───────→ C(pair)
+   *
+   * The pair reads the same two computeds in reverse order. The call
+   * count tells us whether either input recomputed. Subsequent writes
+   * to each source check that both subscriptions still deliver updates.
+   */
+  {
+    id: 250,
+    title: "computed input caching when a reader reverses its read order",
+    variants: ["both reused", "recomputed"],
+    run(fw: ReactiveFramework) {
+      const a = fw.signal(1);
+      const b = fw.signal(2);
+      const reverse = fw.signal(false);
+      let calls = 0;
+      const left = fw.computed(() => {
+        calls++;
+        return a.read();
+      });
+      const right = fw.computed(() => {
+        calls++;
+        return b.read();
+      });
+      const pair = fw.computed(() =>
+        reverse.read() ? [right.read(), left.read()] : [left.read(), right.read()]
+      );
+      let seen: number[] = [];
+      fw.effect(() => {
+        seen = pair.read();
+      });
+      expect(seen).toEqual([1, 2]);
+
+      const before = calls;
+      reverse.write(true);
+      expect(seen).toEqual([2, 1]);
+      const reused = calls === before;
+
+      a.write(3);
+      expect(seen).toEqual([2, 3]);
+      b.write(4);
+      expect(seen).toEqual([4, 3]);
+      return reused ? "both reused" : "recomputed";
+    },
+  },
+
+  /**
    *  S(a)  S(b)
    *    |     |
    *    |   C(c)  ← c reads b

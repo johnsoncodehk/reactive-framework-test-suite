@@ -157,4 +157,43 @@ export const cases: TestCase[] = [
       expect(cCalls).toBe(0);
     },
   },
+
+  /**
+   *  S(record) → C(name) → E(first)
+   *                    └─→ E(second)
+   *  S(local) ───────────→ E(first)
+   *
+   * The first reader runs again when its local input changes. A record
+   * update that preserves the name must still skip both readers. A
+   * record update that changes the name must still reach both.
+   */
+  {
+    id: 251,
+    title: "unchanged shared computed still skips both effects after one rereads it",
+    run(fw: ReactiveFramework) {
+      const record = fw.signal({ name: "A", revision: 0 });
+      const name = fw.computed(() => record.read().name);
+      const local = fw.signal(0);
+      const first: string[] = [];
+      const second: string[] = [];
+      fw.effect(() => {
+        first.push(name.read() + local.read());
+      });
+      fw.effect(() => {
+        second.push(name.read());
+      });
+
+      local.write(1);
+      expect(first).toEqual(["A0", "A1"]);
+      expect(second).toEqual(["A"]);
+
+      record.write({ name: "A", revision: 1 });
+      expect(first).toEqual(["A0", "A1"]);
+      expect(second).toEqual(["A"]);
+
+      record.write({ name: "B", revision: 2 });
+      expect(first).toEqual(["A0", "A1", "B1"]);
+      expect(second).toEqual(["A", "B"]);
+    },
+  },
 ];
